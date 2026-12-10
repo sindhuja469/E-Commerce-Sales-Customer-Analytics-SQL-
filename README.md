@@ -16,10 +16,10 @@ RFM segmentation; geographic, delivery and freight performance; recommendations.
 - Joins aggregated to order level first (naive items-to-payments join overstated payments by 27%).
 
 ## Key findings
-(paste Step 3-7 blocks)
+
 
 ## Recommendations
-(paste ranked table from Step 8)
+
 
 ## Limitations
 Descriptive analysis; no causal claims. No channel, seller-distance or review data used.
