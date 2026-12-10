@@ -1,0 +1,800 @@
+<?xml version="1.0" encoding="UTF-8"?><sqlb_project><db path="olist.db" readonly="0" foreign_keys="1" case_sensitive_like="0" temp_store="0" wal_autocheckpoint="1000" synchronous="2"/><attached/><window><main_tabs open="structure browser pragmas query" current="3"/></window><tab_structure><column_width id="0" width="300"/><column_width id="1" width="0"/><column_width id="2" width="100"/><column_width id="3" width="5825"/><column_width id="4" width="0"/><expanded_item id="0" parent="1"/><expanded_item id="1" parent="1"/><expanded_item id="2" parent="1"/><expanded_item id="3" parent="1"/></tab_structure><tab_browse><table title="category_translation" custom_title="0" dock_id="2" table="4,20:maincategory_translation"/><dock_state state="000000ff00000000fd00000001000000020000043c000002b4fc0100000002fb000000160064006f0063006b00420072006f00770073006500310100000000ffffffff0000000000000000fb000000160064006f0063006b00420072006f007700730065003201000000000000043c0000015c00ffffff0000043c0000000000000004000000040000000800000008fc00000000"/><default_encoding codec=""/><browse_table_settings><table schema="main" name="category_translation" show_row_id="0" encoding="" plot_x_axis="" unlock_view_pk="_rowid_" freeze_columns="0"><sort/><column_widths><column index="1" value="300"/><column index="2" value="300"/></column_widths><filter_values/><conditional_formats/><row_id_formats/><display_formats/><hidden_columns/><plot_y_axes/><global_filter/></table></browse_table_settings></tab_browse><tab_sql><sql name="SQL 8*">--- 
+</sql><sql name="SQL 1">SELECT
+    order_status,
+    COUNT(*) AS orders,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS pct_of_orders
+FROM orders
+GROUP BY order_status
+ORDER BY orders DESC;
+--- 
+
+SELECT
+    COUNT(*)                           AS rows_in_customers,
+    COUNT(DISTINCT customer_id)        AS distinct_customer_id,
+    COUNT(DISTINCT customer_unique_id) AS distinct_real_customers
+FROM customers;
+
+
+--- 
+
+WITH per_person AS (
+    SELECT c.customer_unique_id, COUNT(DISTINCT o.order_id) AS orders
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY c.customer_unique_id
+)
+SELECT
+    orders AS orders_placed,
+    COUNT(*) AS customers,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2) AS pct_of_customers
+FROM per_person
+GROUP BY orders
+ORDER BY orders;
+--- 
+SELECT
+    order_status,
+    COUNT(*)                                                           AS orders,
+    SUM(CASE WHEN order_approved_at             IS NULL THEN 1 ELSE 0 END) AS null_approved,
+    SUM(CASE WHEN order_delivered_carrier_date  IS NULL THEN 1 ELSE 0 END) AS null_carrier_date,
+    SUM(CASE WHEN order_delivered_customer_date IS NULL THEN 1 ELSE 0 END) AS null_delivered_date
+FROM orders
+GROUP BY order_status
+ORDER BY orders DESC;
+----
+SELECT
+    COUNT(*)                                                         AS products,
+    SUM(CASE WHEN product_category_name IS NULL THEN 1 ELSE 0 END)   AS null_category,
+    SUM(CASE WHEN product_weight_g      IS NULL THEN 1 ELSE 0 END)   AS null_weight
+FROM products;
+----- 
+-- Categories with no English translation
+SELECT DISTINCT p.product_category_name
+FROM products p
+LEFT JOIN category_translation t
+       ON t.product_category_name = p.product_category_name
+WHERE p.product_category_name IS NOT NULL
+  AND t.product_category_name IS NULL;
+---
+
+SELECT
+    (SELECT COUNT(*) FROM orders
+      WHERE order_id NOT IN (SELECT order_id FROM order_items))     AS orders_without_items,
+    (SELECT COUNT(*) FROM orders
+      WHERE order_id NOT IN (SELECT order_id FROM order_payments))  AS orders_without_payment,
+    (SELECT COUNT(*) FROM order_payments WHERE payment_value = 0)   AS zero_value_payments;
+
+-- Which statuses are the orders-without-items?
+SELECT o.order_status, COUNT(*) AS orders
+FROM orders o
+LEFT JOIN order_items oi ON oi.order_id = o.order_id
+WHERE oi.order_id IS NULL
+GROUP BY o.order_status
+ORDER BY orders DESC;
+---
+WITH items AS (
+    SELECT order_id, ROUND(SUM(price + freight_value), 2) AS items_total
+    FROM order_items
+    GROUP BY order_id
+),
+paid AS (
+    SELECT order_id, ROUND(SUM(payment_value), 2) AS paid_total
+    FROM order_payments
+    GROUP BY order_id
+)
+SELECT
+    COUNT(*)                                                           AS orders_compared,
+    SUM(CASE WHEN ABS(i.items_total - p.paid_total) &lt;= 0.01 THEN 1 ELSE 0 END) AS exact_match,
+    SUM(CASE WHEN ABS(i.items_total - p.paid_total) &gt;  1.00 THEN 1 ELSE 0 END) AS off_by_more_than_1,
+    ROUND(SUM(i.items_total), 2)                                       AS total_items_value,
+    ROUND(SUM(p.paid_total), 2)                                        AS total_paid_value
+FROM items i
+JOIN paid  p ON p.order_id = i.order_id;
+
+--- Check 7: The join fan-out trap
+SELECT
+    (SELECT ROUND(SUM(payment_value), 2) FROM order_payments)    AS correct_total_payments,
+    ROUND(SUM(p.payment_value), 2)                               AS inflated_total_after_join
+FROM order_items oi
+JOIN order_payments p ON p.order_id = oi.order_id;
+
+--- Check 8: Dates and completeness
+SELECT
+    MIN(order_purchase_timestamp) AS first_order,
+    MAX(order_purchase_timestamp) AS last_order
+FROM orders;
+SELECT
+    strftime('%Y-%m', order_purchase_timestamp) AS month,
+    COUNT(*) AS orders
+FROM orders
+GROUP BY month
+ORDER BY month;
+
+--- check for logically impossible timestamps:
+SELECT
+    SUM(CASE WHEN order_approved_at &lt; order_purchase_timestamp THEN 1 ELSE 0 END)                  AS approved_before_purchase,
+    SUM(CASE WHEN order_delivered_carrier_date &lt; order_purchase_timestamp THEN 1 ELSE 0 END)       AS carrier_before_purchase,
+    SUM(CASE WHEN order_delivered_customer_date &lt; order_delivered_carrier_date THEN 1 ELSE 0 END)  AS delivered_before_carrier
+FROM orders;
+
+</sql><sql name="SQL 2">--- Build the clean layer &amp; verifying 
+
+-- 1. Fill the two missing translations
+INSERT OR IGNORE INTO category_translation VALUES
+  ('pc_gamer', 'pc_gamer'),
+  ('portateis_cozinha_e_preparadores_de_alimentos', 'portable_kitchen_food_preparers');
+
+-- 2. Valid orders, with the real customer ID and a month key
+DROP VIEW IF EXISTS valid_orders;
+CREATE VIEW valid_orders AS
+SELECT
+    o.order_id,
+    o.order_status,
+    o.order_purchase_timestamp,
+    o.order_delivered_carrier_date,
+    o.order_delivered_customer_date,
+    o.order_estimated_delivery_date,
+    c.customer_unique_id,
+    c.customer_state,
+    c.customer_city,
+    strftime('%Y-%m', o.order_purchase_timestamp) AS order_month
+FROM orders o
+JOIN customers c ON c.customer_id = o.customer_id
+WHERE o.order_status NOT IN ('canceled', 'unavailable');
+
+-- 3. Line-level sales with English category names
+DROP VIEW IF EXISTS sales_lines;
+CREATE VIEW sales_lines AS
+SELECT
+    vo.order_id,
+    vo.customer_unique_id,
+    vo.customer_state,
+    vo.order_month,
+    vo.order_purchase_timestamp,
+    oi.order_item_id,
+    oi.product_id,
+    oi.seller_id,
+    oi.price,
+    oi.freight_value,
+    COALESCE(t.product_category_name_english,
+             p.product_category_name,
+             'unknown') AS category
+FROM valid_orders vo
+JOIN order_items oi        ON oi.order_id = vo.order_id
+LEFT JOIN products p       ON p.product_id = oi.product_id
+LEFT JOIN category_translation t
+                           ON t.product_category_name = p.product_category_name;
+
+-- 4. One row per order (aggregated BEFORE any further joins, so no fan-out)
+DROP VIEW IF EXISTS order_summary;
+CREATE VIEW order_summary AS
+SELECT
+    order_id,
+    customer_unique_id,
+    customer_state,
+    order_month,
+    order_purchase_timestamp,
+    COUNT(*)                     AS items,
+    SUM(price)                   AS product_revenue,
+    SUM(freight_value)           AS freight,
+    SUM(price + freight_value)   AS gross_order_value
+FROM sales_lines
+GROUP BY order_id, customer_unique_id, customer_state,
+         order_month, order_purchase_timestamp;
+		 
+--- Verify it worked
+-- A. Translation table should now have 73 rows
+SELECT COUNT(*) AS translation_rows FROM category_translation;
+
+-- B. Valid orders: expect 98,207 (99,441 - 625 - 609)
+SELECT COUNT(*) AS valid_orders FROM valid_orders;
+
+-- C. Valid orders that have at least one item: expect 98,199
+--    (derived from your audit: 98,666 orders with items, minus 461 canceled
+--     and 6 unavailable orders that still had items)
+SELECT COUNT(*) AS valid_orders_with_items FROM order_summary;
+
+-- D. Fan-out guard: both numbers must be identical, diff = 0
+SELECT
+    ROUND((SELECT SUM(price) FROM sales_lines), 2)            AS from_lines,
+    ROUND((SELECT SUM(product_revenue) FROM order_summary), 2) AS from_orders,
+    ROUND((SELECT SUM(price) FROM sales_lines)
+        - (SELECT SUM(product_revenue) FROM order_summary), 2) AS diff;
+
+-- E. Baseline totals for your README
+SELECT
+    COUNT(*)                          AS orders,
+    ROUND(SUM(product_revenue), 2)    AS product_revenue_brl,
+    ROUND(SUM(freight), 2)            AS freight_brl,
+    ROUND(AVG(product_revenue), 2)    AS avg_order_value_brl
+FROM order_summary;
+
+-- F. The months that got cut off in your screenshot
+SELECT strftime('%Y-%m', order_purchase_timestamp) AS month, COUNT(*) AS orders
+FROM orders
+WHERE strftime('%Y-%m', order_purchase_timestamp) &gt;= '2018-06'
+GROUP BY month
+ORDER BY month;</sql><sql name="SQL 3">--- 3.1: Monthly KPIs with month-over-month growth
+WITH monthly AS (
+    SELECT
+        order_month,
+        COUNT(*)                            AS orders,
+        COUNT(DISTINCT customer_unique_id)  AS customers,
+        SUM(items)                          AS items_sold,
+        ROUND(SUM(product_revenue), 2)      AS revenue,
+        ROUND(SUM(freight), 2)              AS freight
+    FROM order_summary
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY order_month
+)
+SELECT
+    order_month,
+    orders,
+    customers,
+    revenue,
+    ROUND(revenue * 1.0 / orders, 2)                              AS aov,
+    ROUND(items_sold * 1.0 / orders, 2)                           AS items_per_order,
+    ROUND(100.0 * freight / revenue, 1)                           AS freight_pct_of_revenue,
+    ROUND(revenue - LAG(revenue) OVER (ORDER BY order_month), 2)  AS rev_change,
+    ROUND(100.0 * (revenue - LAG(revenue) OVER (ORDER BY order_month))
+          / LAG(revenue) OVER (ORDER BY order_month), 1)          AS mom_growth_pct
+FROM monthly
+ORDER BY order_month;
+
+--- 3.2 Smoothed trend, cumulative revenue, and year-over-year
+WITH monthly AS (
+    SELECT
+        order_month,
+        COUNT(*)                       AS orders,
+        ROUND(SUM(product_revenue), 2) AS revenue
+    FROM order_summary
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY order_month
+)
+SELECT
+    order_month,
+    revenue,
+    ROUND(AVG(revenue) OVER (
+        ORDER BY order_month
+        ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 2)           AS revenue_3mo_avg,
+    ROUND(SUM(revenue) OVER (
+        ORDER BY order_month
+        ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 2)   AS cumulative_revenue,
+    ROUND(100.0 * (revenue - LAG(revenue, 12) OVER (ORDER BY order_month))
+          / LAG(revenue, 12) OVER (ORDER BY order_month), 1)    AS yoy_growth_pct
+FROM monthly
+ORDER BY order_month;
+
+--- What drove the November 2017 spike?
+SELECT
+    date(order_purchase_timestamp)  AS day,
+    COUNT(*)                        AS orders,
+    ROUND(SUM(product_revenue), 2)  AS revenue
+FROM order_summary
+WHERE order_month = '2017-11'
+GROUP BY day
+ORDER BY orders DESC
+LIMIT 5;
+
+--- Is growth driven by volume or order size?
+WITH monthly AS (
+    SELECT
+        order_month,
+        COUNT(*)                       AS orders,
+        ROUND(SUM(product_revenue), 2) AS revenue
+    FROM order_summary
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY order_month
+)
+SELECT
+    CASE WHEN order_month &lt; '2018-01' THEN '2017' ELSE '2018 (Jan-Aug)' END AS period,
+    SUM(orders)                                    AS orders,
+    ROUND(SUM(revenue), 2)                         AS revenue,
+    ROUND(SUM(revenue) * 1.0 / SUM(orders), 2)     AS aov,
+    ROUND(SUM(orders) * 1.0 / COUNT(*), 0)         AS avg_orders_per_month,
+    ROUND(SUM(revenue) * 1.0 / COUNT(*), 2)        AS avg_revenue_per_month
+FROM monthly
+GROUP BY period;</sql><sql name="SQL 4">
+---4.0: Tie-out check (run first)
+SELECT ROUND(SUM(price), 2) AS in_scope_revenue
+FROM sales_lines
+WHERE order_month BETWEEN '2017-01' AND '2018-08';
+
+--- 4.1: Category revenue ranking with Pareto (cumulative share)
+WITH cat AS (
+    SELECT
+        category,
+        COUNT(DISTINCT order_id)  AS orders,
+        COUNT(*)                  AS items_sold,
+        ROUND(SUM(price), 2)      AS revenue,
+        ROUND(AVG(price), 2)      AS avg_item_price
+    FROM sales_lines
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY category
+)
+SELECT
+    RANK() OVER (ORDER BY revenue DESC)  AS rev_rank,
+    category,
+    orders,
+    items_sold,
+    revenue,
+    avg_item_price,
+    ROUND(100.0 * revenue / SUM(revenue) OVER (), 2)  AS pct_of_revenue,
+    ROUND(100.0 * SUM(revenue) OVER (
+              ORDER BY revenue DESC
+              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+          / SUM(revenue) OVER (), 2)                  AS cumulative_pct
+FROM cat
+ORDER BY revenue DESC;
+
+--- 4.2: Volume vs. value: are the top categories premium or high-turnover?
+WITH cat AS (
+    SELECT
+        category,
+        COUNT(DISTINCT order_id)  AS orders,
+        ROUND(SUM(price), 2)      AS revenue,
+        ROUND(AVG(price), 2)      AS avg_item_price
+    FROM sales_lines
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY category
+),
+ranked AS (
+    SELECT
+        category, orders, revenue, avg_item_price,
+        RANK() OVER (ORDER BY orders  DESC) AS volume_rank,
+        RANK() OVER (ORDER BY revenue DESC) AS revenue_rank
+    FROM cat
+)
+SELECT
+    category, orders, revenue, avg_item_price,
+    volume_rank,
+    revenue_rank,
+    volume_rank - revenue_rank AS rank_gap
+FROM ranked
+WHERE revenue_rank &lt;= 15
+ORDER BY revenue_rank;
+
+--- 4.3: Which categories are gaining or losing share? (Jan–Aug 2017 vs Jan–Aug 2018)
+WITH cat AS (
+    SELECT
+        category,
+        SUM(CASE WHEN order_month BETWEEN '2017-01' AND '2017-08' THEN price ELSE 0 END) AS rev_2017,
+        SUM(CASE WHEN order_month BETWEEN '2018-01' AND '2018-08' THEN price ELSE 0 END) AS rev_2018
+    FROM sales_lines
+    GROUP BY category
+),
+shares AS (
+    SELECT
+        category, rev_2017, rev_2018,
+        100.0 * rev_2017 / SUM(rev_2017) OVER () AS share_2017,
+        100.0 * rev_2018 / SUM(rev_2018) OVER () AS share_2018
+    FROM cat
+)
+SELECT
+    category,
+    ROUND(rev_2017, 2)                                   AS rev_2017,
+    ROUND(rev_2018, 2)                                   AS rev_2018,
+    ROUND(100.0 * (rev_2018 - rev_2017) / rev_2017, 1)   AS growth_pct,
+    ROUND(share_2017, 2)                                 AS share_2017,
+    ROUND(share_2018, 2)                                 AS share_2018,
+    ROUND(share_2018 - share_2017, 2)                    AS share_shift_pp
+FROM shares
+WHERE rev_2017 &gt;= 20000
+ORDER BY growth_pct;
+
+--- 4.4: Top 3 products inside each of the top 5 categories
+WITH prod AS (
+    SELECT
+        category,
+        product_id,
+        COUNT(*)              AS units,
+        ROUND(SUM(price), 2)  AS revenue
+    FROM sales_lines
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY category, product_id
+),
+ranked AS (
+    SELECT
+        category, product_id, units, revenue,
+        ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC)  AS rank_in_cat,
+        ROUND(100.0 * revenue / SUM(revenue) OVER (PARTITION BY category), 1) AS pct_of_category,
+        SUM(revenue) OVER (PARTITION BY category)                        AS category_revenue
+    FROM prod
+),
+top_cats AS (
+    SELECT category
+    FROM prod
+    GROUP BY category
+    ORDER BY SUM(revenue) DESC
+    LIMIT 5
+)
+SELECT
+    category, rank_in_cat, product_id, units, revenue, pct_of_category
+FROM ranked
+WHERE rank_in_cat &lt;= 3
+  AND category IN (SELECT category FROM top_cats)
+ORDER BY category_revenue DESC, rank_in_cat;
+
+---- 4.4: Top 3 products inside each of the top 5 categories
+
+WITH prod AS (
+    SELECT
+        category,
+        product_id,
+        COUNT(*)              AS units,
+        ROUND(SUM(price), 2)  AS revenue
+    FROM sales_lines
+    WHERE order_month BETWEEN '2017-01' AND '2018-08'
+    GROUP BY category, product_id
+),
+ranked AS (
+    SELECT
+        category, product_id, units, revenue,
+        ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC)  AS rank_in_cat,
+        ROUND(100.0 * revenue / SUM(revenue) OVER (PARTITION BY category), 1) AS pct_of_category,
+        SUM(revenue) OVER (PARTITION BY category)                        AS category_revenue
+    FROM prod
+),
+top_cats AS (
+    SELECT category
+    FROM prod
+    GROUP BY category
+    ORDER BY SUM(revenue) DESC
+    LIMIT 5
+)
+SELECT
+    category, rank_in_cat, product_id, units, revenue, pct_of_category
+FROM ranked
+WHERE rank_in_cat &lt;= 3
+  AND category IN (SELECT category FROM top_cats)
+ORDER BY category_revenue DESC, rank_in_cat;
+
+--- 4.5: decline or one-off spike?
+
+SELECT
+    order_month,
+    ROUND(100.0 * SUM(CASE WHEN category = 'cool_stuff'    THEN price ELSE 0 END) / SUM(price), 2) AS cool_stuff_pct,
+    ROUND(100.0 * SUM(CASE WHEN category = 'watches_gifts' THEN price ELSE 0 END) / SUM(price), 2) AS watches_gifts_pct,
+    ROUND(100.0 * SUM(CASE WHEN category = 'health_beauty' THEN price ELSE 0 END) / SUM(price), 2) AS health_beauty_pct
+FROM sales_lines
+WHERE order_month BETWEEN '2017-01' AND '2018-08'
+GROUP BY order_month
+ORDER BY order_month;</sql><sql name="SQL 5">--- 5.0: Tie-out
+
+SELECT
+    COUNT(*)                            AS orders,
+    COUNT(DISTINCT customer_unique_id)  AS customers,
+    ROUND(SUM(product_revenue), 2)      AS revenue
+FROM order_summary;
+
+--- 5.1: Customer summary view
+
+DROP VIEW IF EXISTS customer_summary;
+CREATE VIEW customer_summary AS
+SELECT
+    customer_unique_id,
+    COUNT(*)                        AS orders,
+    ROUND(SUM(product_revenue), 2)  AS revenue,
+    MIN(order_purchase_timestamp)   AS first_order_ts,
+    MAX(order_purchase_timestamp)   AS last_order_ts
+FROM order_summary
+GROUP BY customer_unique_id;
+
+--- 5.2: One-time vs. repeat customers: how much revenue is at stake?
+
+SELECT
+    CASE WHEN orders = 1 THEN 'one-time' ELSE 'repeat (2+)' END  AS segment,
+    COUNT(*)                                                     AS customers,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2)           AS pct_customers,
+    SUM(orders)                                                  AS orders,
+    ROUND(SUM(revenue), 2)                                       AS revenue,
+    ROUND(100.0 * SUM(revenue) / SUM(SUM(revenue)) OVER (), 2)   AS pct_revenue,
+    ROUND(SUM(revenue) * 1.0 / COUNT(*), 2)                      AS revenue_per_customer,
+    ROUND(SUM(revenue) * 1.0 / SUM(orders), 2)                   AS aov
+FROM customer_summary
+GROUP BY segment;
+
+--- 5.3: New vs. returning orders by month (ROW_NUMBER)
+
+WITH seq AS (
+    SELECT
+        order_id, customer_unique_id, order_month, product_revenue,
+        ROW_NUMBER() OVER (
+            PARTITION BY customer_unique_id
+            ORDER BY order_purchase_timestamp, order_id) AS order_seq
+    FROM order_summary
+)
+SELECT
+    order_month,
+    COUNT(*)                                                         AS orders,
+    SUM(CASE WHEN order_seq = 1 THEN 1 ELSE 0 END)                   AS new_orders,
+    SUM(CASE WHEN order_seq &gt; 1 THEN 1 ELSE 0 END)                   AS returning_orders,
+    ROUND(SUM(product_revenue), 2)                                   AS revenue,
+    ROUND(SUM(CASE WHEN order_seq &gt; 1 THEN product_revenue ELSE 0 END), 2) AS returning_revenue,
+    ROUND(100.0 * SUM(CASE WHEN order_seq &gt; 1 THEN product_revenue ELSE 0 END)
+          / SUM(product_revenue), 1)                                 AS returning_rev_pct
+FROM seq
+WHERE order_month BETWEEN '2017-01' AND '2018-08'
+GROUP BY order_month
+ORDER BY order_month;
+
+--- 5.4: How long until the second order?
+
+WITH seq AS (
+    SELECT
+        customer_unique_id, order_purchase_timestamp,
+        ROW_NUMBER() OVER (
+            PARTITION BY customer_unique_id
+            ORDER BY order_purchase_timestamp, order_id) AS n
+    FROM order_summary
+),
+gaps AS (
+    SELECT
+        a.customer_unique_id,
+        julianday(b.order_purchase_timestamp) - julianday(a.order_purchase_timestamp) AS days_to_second
+    FROM seq a
+    JOIN seq b ON b.customer_unique_id = a.customer_unique_id AND a.n = 1 AND b.n = 2
+)
+SELECT
+    CASE WHEN days_to_second &lt;   1 THEN '0. same day (&lt;1 day)'
+         WHEN days_to_second &lt;  30 THEN '1. 1-29 days'
+         WHEN days_to_second &lt;  90 THEN '2. 30-89 days'
+         WHEN days_to_second &lt; 180 THEN '3. 90-179 days'
+         ELSE                           '4. 180+ days' END        AS gap_bucket,
+    COUNT(*)                                                      AS customers,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1)            AS pct
+FROM gaps
+GROUP BY gap_bucket
+ORDER BY gap_bucket;
+
+--- 5.5: Customer value concentration (NTILE)
+
+WITH ranked AS (
+    SELECT customer_unique_id, revenue,
+           NTILE(10) OVER (ORDER BY revenue DESC) AS decile
+    FROM customer_summary
+)
+SELECT
+    decile,
+    COUNT(*)                                                         AS customers,
+    ROUND(SUM(revenue), 2)                                           AS revenue,
+    ROUND(100.0 * SUM(revenue) / SUM(SUM(revenue)) OVER (), 2)       AS pct_revenue,
+    ROUND(100.0 * SUM(SUM(revenue)) OVER (ORDER BY decile)
+          / SUM(SUM(revenue)) OVER (), 2)                            AS cumulative_pct,
+    ROUND(MIN(revenue), 2)                                           AS min_revenue,
+    ROUND(MAX(revenue), 2)                                           AS max_revenue
+FROM ranked
+GROUP BY decile
+ORDER BY decile;
+
+--- 5.6: Top 10 customers
+
+SELECT
+    customer_unique_id,
+    orders,
+    revenue,
+    ROUND(revenue * 1.0 / orders, 2)  AS aov,
+    date(first_order_ts)              AS first_order,
+    date(last_order_ts)               AS last_order
+FROM customer_summary
+ORDER BY revenue DESC
+LIMIT 10;
+
+--- 5.7: how much of the &quot;repeat&quot; segment is same-day?
+
+WITH first_order AS (
+    SELECT customer_unique_id, MIN(order_purchase_timestamp) AS first_ts
+    FROM order_summary
+    GROUP BY customer_unique_id
+),
+cust AS (
+    SELECT
+        os.customer_unique_id,
+        COUNT(*)                   AS orders,
+        SUM(os.product_revenue)    AS revenue,
+        MAX(julianday(os.order_purchase_timestamp) - julianday(f.first_ts)) AS span_days
+    FROM order_summary os
+    JOIN first_order f ON f.customer_unique_id = os.customer_unique_id
+    GROUP BY os.customer_unique_id
+)
+SELECT
+    CASE WHEN orders = 1      THEN '1. one-time'
+         WHEN span_days &lt; 1   THEN '2. repeat, all orders within 24h'
+         ELSE                      '3. repeat, returned 1+ days later' END AS segment,
+    COUNT(*)                                                    AS customers,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2)          AS pct_customers,
+    SUM(orders)                                                 AS orders,
+    ROUND(SUM(revenue), 2)                                      AS revenue,
+    ROUND(100.0 * SUM(revenue) / SUM(SUM(revenue)) OVER (), 2)  AS pct_revenue,
+    ROUND(SUM(revenue) * 1.0 / COUNT(*), 2)                     AS revenue_per_customer
+FROM cust
+GROUP BY segment
+ORDER BY segment;
+
+--- 5.8: what is in the largest customer's R$13,440 order?
+
+SELECT category, COUNT(*) AS items, ROUND(SUM(price), 2) AS revenue, ROUND(AVG(price), 2) AS avg_price
+FROM sales_lines
+WHERE customer_unique_id = (SELECT customer_unique_id FROM customer_summary ORDER BY revenue DESC LIMIT 1)
+GROUP BY category;</sql><sql name="SQL 6">--- Step 6: RFM Segmentation
+
+--- 6.1: Build the scoring view
+
+DROP VIEW IF EXISTS rfm_scores;
+CREATE VIEW rfm_scores AS
+WITH base AS (
+    SELECT
+        cs.customer_unique_id,
+        CAST(julianday(s.snapshot_date) - julianday(cs.last_order_ts) AS INTEGER) AS recency_days,
+        cs.orders   AS frequency,
+        cs.revenue  AS monetary
+    FROM customer_summary cs
+    CROSS JOIN (SELECT date(MAX(order_purchase_timestamp), '+1 day') AS snapshot_date
+                FROM order_summary) s
+),
+scored AS (
+    SELECT
+        *,
+        NTILE(5) OVER (ORDER BY recency_days DESC, customer_unique_id)          AS r_score,
+        CASE WHEN frequency &gt;= 3 THEN 3
+             WHEN frequency  = 2 THEN 2
+             ELSE 1 END                                                          AS f_score,
+        MIN(5, 1 + CAST(5 * PERCENT_RANK() OVER (ORDER BY monetary) AS INTEGER)) AS m_score
+    FROM base
+)
+SELECT
+    *,
+    CASE
+        WHEN f_score &gt;= 2 AND r_score &gt;= 4 THEN '1 Champions'
+        WHEN f_score &gt;= 2                  THEN '2 Loyal'
+        WHEN r_score &gt;= 4 AND m_score &gt;= 4 THEN '3 New high-value'
+        WHEN r_score &gt;= 4                  THEN '4 New standard'
+        WHEN m_score &gt;= 4                  THEN '5 Lapsing high-value'
+        ELSE                                    '6 Lapsed standard'
+    END AS segment
+FROM scored;
+
+--- 6.2: Sanity-check the scores
+
+SELECT 'R' AS score_type, r_score AS score, COUNT(*) AS customers,
+       MIN(recency_days) AS min_value, MAX(recency_days) AS max_value
+FROM rfm_scores GROUP BY r_score
+UNION ALL
+SELECT 'F', f_score, COUNT(*), MIN(frequency), MAX(frequency)
+FROM rfm_scores GROUP BY f_score
+UNION ALL
+SELECT 'M', m_score, COUNT(*), ROUND(MIN(monetary), 2), ROUND(MAX(monetary), 2)
+FROM rfm_scores GROUP BY m_score
+ORDER BY 1, 2;
+
+--- 6.3: Segment summary
+
+SELECT
+    segment,
+    COUNT(*)                                                         AS customers,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2)               AS pct_customers,
+    ROUND(SUM(monetary), 2)                                          AS revenue,
+    ROUND(100.0 * SUM(monetary) / SUM(SUM(monetary)) OVER (), 2)     AS pct_revenue,
+    ROUND(AVG(monetary), 2)                                          AS avg_spend,
+    ROUND(AVG(frequency), 2)                                         AS avg_orders,
+    ROUND(AVG(recency_days), 0)                                      AS avg_recency_days
+FROM rfm_scores
+GROUP BY segment
+ORDER BY segment;
+</sql><sql name="SQL 7">--- Step 7: State performance, delivery, and the freight question
+
+--- 7.0: Tie-out
+
+SELECT COUNT(*) AS orders, ROUND(SUM(product_revenue), 2) AS revenue,
+       COUNT(DISTINCT customer_state) AS states
+FROM order_summary;
+
+--- 7.1: State performance
+
+SELECT
+    customer_state,
+    COUNT(*)                                                           AS orders,
+    COUNT(DISTINCT customer_unique_id)                                 AS customers,
+    ROUND(SUM(product_revenue), 2)                                     AS revenue,
+    ROUND(100.0 * SUM(product_revenue) / SUM(SUM(product_revenue)) OVER (), 2) AS pct_revenue,
+    ROUND(100.0 * SUM(SUM(product_revenue)) OVER (
+              ORDER BY SUM(product_revenue) DESC
+              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+          / SUM(SUM(product_revenue)) OVER (), 2)                      AS cumulative_pct,
+    ROUND(SUM(product_revenue) * 1.0 / COUNT(*), 2)                    AS aov,
+    ROUND(100.0 * SUM(freight) / SUM(product_revenue), 1)              AS freight_pct,
+    ROUND(SUM(freight) * 1.0 / COUNT(*), 2)                            AS avg_freight_per_order
+FROM order_summary
+GROUP BY customer_state
+ORDER BY revenue DESC;
+
+--- 7.2: Regions
+
+SELECT
+    CASE WHEN customer_state IN ('SP','RJ','MG','ES') THEN 'Southeast'
+         WHEN customer_state IN ('PR','SC','RS')      THEN 'South'
+         WHEN customer_state IN ('DF','GO','MT','MS') THEN 'Central-West'
+         WHEN customer_state IN ('BA','SE','AL','PE','PB','RN','CE','PI','MA') THEN 'Northeast'
+         WHEN customer_state IN ('AM','PA','AC','RO','RR','AP','TO') THEN 'North'
+         ELSE 'other' END                                              AS region,
+    COUNT(*)                                                           AS orders,
+    ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 2)                 AS pct_orders,
+    ROUND(SUM(product_revenue), 2)                                     AS revenue,
+    ROUND(100.0 * SUM(product_revenue) / SUM(SUM(product_revenue)) OVER (), 2) AS pct_revenue,
+    ROUND(SUM(product_revenue) * 1.0 / COUNT(*), 2)                    AS aov,
+    ROUND(100.0 * SUM(freight) / SUM(product_revenue), 1)              AS freight_pct,
+    ROUND(SUM(freight) * 1.0 / COUNT(*), 2)                            AS avg_freight_per_order
+FROM order_summary
+GROUP BY region
+ORDER BY revenue DESC;
+
+--- 7.3: Delivery performance by state
+
+WITH d AS (
+    SELECT
+        customer_state,
+        julianday(order_delivered_customer_date) - julianday(order_purchase_timestamp)   AS delivery_days,
+        julianday(order_estimated_delivery_date) - julianday(order_purchase_timestamp)   AS promised_days,
+        CASE WHEN date(order_delivered_customer_date) &gt; date(order_estimated_delivery_date)
+             THEN 1 ELSE 0 END                                                           AS is_late
+    FROM valid_orders
+    WHERE order_status = 'delivered'
+      AND order_delivered_customer_date IS NOT NULL
+      AND order_delivered_carrier_date  &gt;= order_purchase_timestamp
+      AND order_delivered_customer_date &gt;= order_delivered_carrier_date
+)
+SELECT * FROM (
+    SELECT 0 AS k, 'ALL' AS customer_state, COUNT(*) AS orders,
+           ROUND(AVG(delivery_days), 1) AS avg_delivery_days,
+           ROUND(AVG(promised_days), 1) AS avg_promised_days,
+           ROUND(100.0 * SUM(is_late) / COUNT(*), 1) AS late_pct
+    FROM d
+    UNION ALL
+    SELECT 1, customer_state, COUNT(*),
+           ROUND(AVG(delivery_days), 1),
+           ROUND(AVG(promised_days), 1),
+           ROUND(100.0 * SUM(is_late) / COUNT(*), 1)
+    FROM d
+    GROUP BY customer_state
+    HAVING COUNT(*) &gt;= 100
+)
+ORDER BY k, avg_delivery_days DESC;
+
+--- 7.4: Does delivery get worse at demand peaks?
+
+WITH d AS (
+    SELECT
+        order_month,
+        julianday(order_delivered_customer_date) - julianday(order_purchase_timestamp) AS delivery_days,
+        CASE WHEN date(order_delivered_customer_date) &gt; date(order_estimated_delivery_date)
+             THEN 1 ELSE 0 END AS is_late
+    FROM valid_orders
+    WHERE order_status = 'delivered'
+      AND order_delivered_customer_date IS NOT NULL
+      AND order_delivered_carrier_date  &gt;= order_purchase_timestamp
+      AND order_delivered_customer_date &gt;= order_delivered_carrier_date
+      AND order_month BETWEEN '2017-01' AND '2018-08'
+)
+SELECT
+    order_month,
+    COUNT(*)                                    AS delivered_orders,
+    ROUND(AVG(delivery_days), 1)                AS avg_delivery_days,
+    ROUND(100.0 * SUM(is_late) / COUNT(*), 1)   AS late_pct
+FROM d
+GROUP BY order_month
+ORDER BY order_month;
+
+--- 7.5: Is rising freight a geographic mix effect?
+
+SELECT
+    order_month,
+    ROUND(100.0 * SUM(CASE WHEN customer_state =  'SP' THEN freight END)
+          / SUM(CASE WHEN customer_state =  'SP' THEN product_revenue END), 1) AS sp_freight_pct,
+    ROUND(100.0 * SUM(CASE WHEN customer_state &lt;&gt; 'SP' THEN freight END)
+          / SUM(CASE WHEN customer_state &lt;&gt; 'SP' THEN product_revenue END), 1) AS other_freight_pct,
+    ROUND(100.0 * SUM(CASE WHEN customer_state &lt;&gt; 'SP' THEN product_revenue ELSE 0 END)
+          / SUM(product_revenue), 1)                                           AS other_share_of_revenue_pct
+FROM order_summary
+WHERE order_month BETWEEN '2017-01' AND '2018-08'
+GROUP BY order_month
+ORDER BY order_month;
+</sql><current_tab id="0"/></tab_sql></sqlb_project>
